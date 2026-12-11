@@ -218,5 +218,7 @@ __marimo__/
 .streamlit/secrets.toml
 
 # BXS tournament files
-/data_source/*
-/output/*
+data_source/*
+!data_source/.gitkeep
+output/*
+!output/.gitkeep
