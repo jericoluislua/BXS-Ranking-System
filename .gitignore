@@ -222,3 +222,5 @@ data_source/*
 !data_source/.gitkeep
 output/*
 !output/.gitkeep
+.history
+players.csv

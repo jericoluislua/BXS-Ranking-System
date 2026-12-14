@@ -12,6 +12,7 @@ existing_players = []
 json_file_path = None
 output_path = os.path.join(f"{os.path.dirname(__file__)}","output")
 max_final_rank = 0
+PLAYERS_FILE_PATH = os.path.join(os.path.dirname(__file__), "players.csv")
 
 
 # -------------------------
@@ -65,7 +66,6 @@ def load_data(path):
 
         # Swiss King/Queen bonus
         if seed == 1:
-
             participants.append({
                 "id": pid,
                 "name": name,
@@ -154,7 +154,7 @@ def display_2026_ranking():
         return
     dpg.delete_item("main_area", children_only=True)
     load_existing(f"{output_path}/bxs_players.csv")
-    sorted_players = sorted(existing_players, key=lambda p: (p["bxs_points"], p["tiebreaker_championships"], p["tiebreaker_second_places"], p["tiebreaker_swiss_monarch"], p["tiebreaker_third_places"], p["tiebreaker_top_cut"], p["tournaments_joined"]), reverse=True)
+    sorted_players = sorted(existing_players, key=lambda p: (p["bxs_points"], p["tiebreaker_championships"], p["tiebreaker_second_places"], p["tiebreaker_swiss_monarch"], p["tiebreaker_third_places"], p["tiebreaker_top_cut"]), reverse=True)
 
     with dpg.table(parent="main_area", header_row=True, resizable=True):
         # dpg.add_table_column(label="", width_fixed=True, init_width_or_weight=40)
@@ -178,8 +178,7 @@ def display_2026_ranking():
                 player["tiebreaker_second_places"],
                 player["tiebreaker_swiss_monarch"],
                 player["tiebreaker_third_places"],
-                player["tiebreaker_top_cut"],
-                player["tournaments_joined"]
+                player["tiebreaker_top_cut"]
             )
 
             # If different from previous → update rank
@@ -231,9 +230,27 @@ def display_selected_tournament_ranking(filename):
         dpg.add_table_column(label="Top cut finishes", width_fixed=True, init_width_or_weight=100)
         dpg.add_table_column(label="Tournaments joined", width_fixed=True, init_width_or_weight=100)
 
+        last_values = None
+        rank = 0
+
         for i, player in enumerate(sorted_players):
+            current_values = (
+                player["bxs_points"],
+                player["tiebreaker_championships"],
+                player["tiebreaker_second_places"],
+                player["tiebreaker_swiss_monarch"],
+                player["tiebreaker_third_places"],
+                player["tiebreaker_top_cut"]
+            )
+
+            # If different from previous → update rank
+            if current_values != last_values:
+                rank = i + 1
+
+            last_values = current_values
+            
             with dpg.table_row():
-                dpg.add_text(str(i + 1))
+                dpg.add_text(str(rank))
                 dpg.add_text(player["name"])
                 dpg.add_text(str(player["bxs_points"]))
                 dpg.add_text(str(player.get("tiebreaker_championships", 0)))
@@ -388,6 +405,34 @@ def get_similar_names(existing_name, names):
         reverse=True
     )
 
+def normalize_name(name: str) -> str:
+    return " ".join(name.strip().casefold().split())
+
+
+def load_alias_lookup(filepath: str = PLAYERS_FILE_PATH) -> dict[str, str]:
+    """
+    Parses lines like:
+        CanonicalName;AliasOne;AliasTwo
+    Returns a dict mapping normalized name/alias -> CanonicalName.
+    """
+    lookup: dict[str, str] = {}
+    if not os.path.exists(filepath):
+        return lookup
+
+    with open(filepath, mode="r", encoding="utf-8") as f:
+        for raw_line in f:
+            line = raw_line.strip()
+            if not line or line.startswith("//"):
+                continue
+            parts = [p.strip() for p in line.split(";") if p.strip()]
+            if not parts:
+                continue
+            canonical = parts[0]
+            for entry in parts:
+                lookup[normalize_name(entry)] = canonical
+
+    return lookup
+
 
 # -------------------------
 # UI: MERGE SYSTEM
@@ -397,40 +442,86 @@ def build_merge_ui():
 
     names = sorted([p["name"] for p in existing_players])
 
-    with dpg.table(parent="main_area", header_row=True, resizable=True, borders_innerH=True, borders_outerH=True, borders_innerV=True, borders_outerV=True):
+    alias_lookup = load_alias_lookup()
+    existing_by_norm = {normalize_name(p["name"]): p["name"] for p in existing_players}
+
+    with dpg.table(
+        parent="main_area",
+        header_row=True,
+        resizable=True,
+        borders_innerH=True,
+        borders_outerH=True,
+        borders_innerV=True,
+        borders_outerV=True,
+    ):
         dpg.add_table_column(label="Player", width_fixed=True, init_width_or_weight=200)
         dpg.add_table_column(label="Action", width_fixed=True, init_width_or_weight=180)
         dpg.add_table_column(label="Merge Target", width_fixed=True, init_width_or_weight=250)
 
         for i, participant in enumerate(participants):
             similar_names = get_similar_names(participant["name"], names)
+            is_invalid = False
 
             tag_radio = f"radio_{i}"
             tag_combo = f"combo_{i}"
+
+            if "[JUDGE]" in participant["name"]:
+                participant["name"] = participant["name"].replace("[JUDGE]", "").strip()
+                print(participant["name"])
+            elif " (invitation pending)" in participant["name"]:
+                participant["name"] = participant["name"].replace(" (invitation pending)", "").strip()
+            elif "[INV]" in participant["name"]:
+                participant["name"].replace("[INV]", "").strip()
+                print("Skip " + participant["name"])
+                is_invalid = True
+
+            norm_participant = normalize_name(participant["name"])
+            matched_canonical = alias_lookup.get(norm_participant) or existing_by_norm.get(norm_participant)
+
+            default_action = "Create new player"
+            default_target = similar_names[0] if similar_names else ""
+
+            if matched_canonical:
+                # 1. Check if canonical name (e.g. "Ivi") exists in existing_players
+                target_in_existing = existing_by_norm.get(normalize_name(matched_canonical))
+
+                # 2. If not, check if any alias on that same row exists in existing_players (e.g. "IKKI")
+                if not target_in_existing:
+                    for alias_norm, canon in alias_lookup.items():
+                        if normalize_name(canon) == normalize_name(matched_canonical) and alias_norm in existing_by_norm:
+                            target_in_existing = existing_by_norm[alias_norm]
+                            break
+
+                if target_in_existing:
+                    default_action = "Merge player"
+                    default_target = target_in_existing
+
+            if is_invalid:
+                default_action = "Skip"
 
             with dpg.table_row():
                 # Column 1: Name
                 dpg.add_text(participant["name"])
 
-                # Column 2: Radio buttons
+                # 3. REPLACE YOUR EXISTING RADIO & COMBO LINES WITH THIS:
                 dpg.add_radio_button(
                     items=["Create new player", "Merge player", "Skip"],
-                    default_value="Create new player",
+                    default_value=default_action,
                     tag=tag_radio,
                     callback=toggle_combo,
-                    user_data=tag_combo
+                    user_data=tag_combo,
                 )
 
-                # Column 3: Dropdown
                 dpg.add_combo(
                     items=names,
                     tag=tag_combo,
-                    width=-1, # absorb whole column width
-                    default_value=similar_names[0] if similar_names else ""
+                    width=-1,
+                    default_value=default_target,
                 )
-                dpg.hide_item(tag_combo)
+                if default_action != "Merge player":
+                    dpg.hide_item(tag_combo)
 
-    dpg.add_button(label="Apply Changes", callback=apply_changes, parent="main_area")
+        dpg.add_button(label="Apply Changes", callback=apply_changes, parent="main_area")
 
 
 def toggle_combo(sender, app_data, user_data):
@@ -529,8 +620,6 @@ def save_csv():
                 "tiebreaker_top_cut": participant["tiebreaker_top_cut"],
                 "tournaments_joined": participant["tournaments_joined"]
             })
-
-
 # -------------------------
 # MAIN UI
 # -------------------------
