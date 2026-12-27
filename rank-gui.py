@@ -12,7 +12,7 @@ existing_players = []
 json_file_path = None
 output_path = os.path.join(f"{os.path.dirname(__file__)}","output")
 max_final_rank = 0
-PLAYERS_FILE_PATH = os.path.join(os.path.dirname(__file__), "players.csv")
+PLAYERS_FILE_PATH = os.path.join(os.path.dirname(__file__), "blader-names.csv")
 
 
 # -------------------------

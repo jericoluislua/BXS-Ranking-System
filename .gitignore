@@ -223,4 +223,4 @@ data_source/*
 output/*
 !output/.gitkeep
 .history
-players.csv
+blader-names.csv
